@@ -36,6 +36,7 @@
 #include "../langUtil.h"
 
 #include <map>
+#include <mutex>
 
 #include "Log.h"
 #include "Util.h"
@@ -50,6 +51,7 @@ using namespace eIDMW;
 std::map<unsigned long, DlgRunningProc *> dlgPinPadInfoCollector;
 unsigned long dlgPinPadInfoCollectorIndex = 0;
 
+static std::mutex dlgCMDMsgCollectorMutex;
 std::map<unsigned long, DlgRunningProc *> dlgCMDMsgCollector;
 unsigned long dlgCMDMsgCollectorIndex = 0;
 
@@ -740,7 +742,12 @@ DLGS_EXPORT DlgRet eIDMW::DlgCMDMessage(DlgCmdOperation operation, DlgCmdMsgType
 		oCmdMessageData.type = type;
 		oCmdMessageData.operation = operation;
 		wcscpy_s(oCmdMessageData.message, sizeof(oCmdMessageData.message) / sizeof(wchar_t), message);
-		oCmdMessageData.cmdMsgCollectorIndex = ++dlgCMDMsgCollectorIndex;
+		unsigned long ulCollectorIndex;
+		{
+			std::lock_guard<std::mutex> lock(dlgCMDMsgCollectorMutex);
+			ulCollectorIndex = ++dlgCMDMsgCollectorIndex;
+		}
+		oCmdMessageData.cmdMsgCollectorIndex = ulCollectorIndex;
 
 		std::string csServerPath = STRINGIFY(EIDMW_PREFIX) "/bin/";
 #ifdef __APPLE__
@@ -794,23 +801,28 @@ DLGS_EXPORT DlgRet eIDMW::DlgCMDMessage(DlgCmdOperation operation, DlgCmdMsgType
 			ptRunningProc->tRunningProcess = oCmdMessageData.tRunningProcess;
 			ptRunningProc->pipe2 = pipe2;
 
-			dlgCMDMsgCollector[dlgCMDMsgCollectorIndex] = ptRunningProc;
+			{
+				std::lock_guard<std::mutex> lock(dlgCMDMsgCollectorMutex);
+				dlgCMDMsgCollector[ulCollectorIndex] = ptRunningProc;
+			}
 
 			if (pulHandle)
-				*pulHandle = dlgCMDMsgCollectorIndex;
+				*pulHandle = ulCollectorIndex;
 
 			readCMDMessageArguments(pipe2[0], (void*)&oCmdMessageData);
 
+			{
+				std::lock_guard<std::mutex> lock(dlgCMDMsgCollectorMutex);
+				dlgCMDMsgCollector.erase(ulCollectorIndex);
+			}
 			delete ptRunningProc;
-			dlgCMDMsgCollector[dlgCMDMsgCollectorIndex] = NULL;
-			dlgCMDMsgCollector.erase(dlgCMDMsgCollectorIndex);
 
 			lRet = oCmdMessageData.returnValue;
 			close(pipe1[0]);
 			close(pipe1[1]);
 			close(pipe2[0]);
 			close(pipe2[1]);
-			wait(NULL);
+			waitpid(pid, nullptr, 0);
 		}
 	} catch (...) {
 
@@ -827,38 +839,39 @@ DLGS_EXPORT DlgRet eIDMW::DlgCMDMessage(DlgCmdOperation operation, DlgCmdMsgType
 
 DLGS_EXPORT void eIDMW::DlgCloseCMDMessage(unsigned long ulHandle) {
 	MWLOG(LEV_DEBUG, MOD_DLG, "DlgCloseCMDMessage() called: handle=%lu", ulHandle);
-	// check if we have this handle
-	std::map<unsigned long, DlgRunningProc *>::iterator pIt = dlgCMDMsgCollector.find(ulHandle);
+	pid_t dlgPid;
+	{
+		std::lock_guard<std::mutex> lock(dlgCMDMsgCollectorMutex);
 
-	if (pIt != dlgCMDMsgCollector.end()) {
+		// check if we have this handle
+		std::map<unsigned long, DlgRunningProc *>::iterator pIt = dlgCMDMsgCollector.find(ulHandle);
+		if (pIt == dlgCMDMsgCollector.end())
+			return;
+
+		dlgPid = pIt->second->tRunningProcess;
 
 		// check if the process is still running
-		// and send SIGTERM if so
-		if (!kill(pIt->second->tRunningProcess, 0)) {
-
-			MWLOG(LEV_DEBUG, MOD_DLG, "  eIDMW::DlgCloseCMDMessage :  sending kill signal to process %d pipe2 : %d",
-				  pIt->second->tRunningProcess, pIt->second->pipe2[1]);
-
-			if (kill(pIt->second->tRunningProcess, SIGINT)) {
-
-				MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgCloseCMDMessage sent signal SIGINT to proc %d Error: %s ",
-					  pIt->second->tRunningProcess, strerror(errno));
-
-				throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
-			}
-			else {
-				write(pIt->second->pipe2[1], "1", 1);
-				waitpid(pIt->second->tRunningProcess, nullptr, 0);
-			}
-
-		} else {
-			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgCloseCMDMessage sent signal 0 to proc %d : Error %s ",
-				  pIt->second->tRunningProcess, strerror(errno));
+		// and send SIGINT if so
+		if (kill(dlgPid, 0)) {
+			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgCloseCMDMessage sent signal 0 to proc %d : Error %s ", dlgPid,
+				  strerror(errno));
 			throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
 		}
 
-		// memory is cleaned up in the child process
+		MWLOG(LEV_DEBUG, MOD_DLG, "  eIDMW::DlgCloseCMDMessage :  sending kill signal to process %d pipe2 : %d", dlgPid,
+			  pIt->second->pipe2[1]);
+
+		if (kill(dlgPid, SIGINT)) {
+			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgCloseCMDMessage sent signal SIGINT to proc %d Error: %s ", dlgPid,
+				  strerror(errno));
+			throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
+		}
+
+		// Wake up the DlgCMDMessage() thread blocked reading the dialog result
+		write(pIt->second->pipe2[1], "1", 1);
 	}
+
+	waitpid(dlgPid, nullptr, 0);
 }
 
 DLGS_EXPORT void eIDMW::DlgCloseAskInputCMD() {
