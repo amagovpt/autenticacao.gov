@@ -48,6 +48,7 @@
 
 using namespace eIDMW;
 
+static std::mutex dlgPinPadInfoCollectorMutex;
 std::map<unsigned long, DlgRunningProc *> dlgPinPadInfoCollector;
 unsigned long dlgPinPadInfoCollectorIndex = 0;
 
@@ -525,7 +526,12 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 		oData.usage = usage;
 		wcscpy_s(oData.pinName, sizeof(oData.pinName) / sizeof(wchar_t), wsPinName);
 		wcscpy_s(oData.message, sizeof(oData.message) / sizeof(wchar_t), wsMessage);
-		oData.infoCollectorIndex = ++dlgPinPadInfoCollectorIndex;
+		unsigned long ulCollectorIndex;
+		{
+			std::lock_guard<std::mutex> lock(dlgPinPadInfoCollectorMutex);
+			ulCollectorIndex = ++dlgPinPadInfoCollectorIndex;
+		}
+		oData.infoCollectorIndex = ulCollectorIndex;
 
 		int firstPipeResult = pipe(pipe1);
 		if (firstPipeResult == -1) {
@@ -577,23 +583,28 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 			ptRunningProc->tRunningProcess = oData.tRunningProcess;
 			ptRunningProc->pipe2 = pipe2;
 
-			dlgPinPadInfoCollector[dlgPinPadInfoCollectorIndex] = ptRunningProc;
+			{
+				std::lock_guard<std::mutex> lock(dlgPinPadInfoCollectorMutex);
+				dlgPinPadInfoCollector[ulCollectorIndex] = ptRunningProc;
+			}
 
 			if (pulHandle)
-				*pulHandle = dlgPinPadInfoCollectorIndex;
+				*pulHandle = ulCollectorIndex;
 
 			readDisplayPinpadInfoArguments(pipe2[0], (void*)&oData);
 
+			{
+				std::lock_guard<std::mutex> lock(dlgPinPadInfoCollectorMutex);
+				dlgPinPadInfoCollector.erase(ulCollectorIndex);
+			}
 			delete ptRunningProc;
-			dlgPinPadInfoCollector[dlgPinPadInfoCollectorIndex] = NULL;
-			dlgPinPadInfoCollector.erase(dlgPinPadInfoCollectorIndex);
 
 			lRet = oData.returnValue;
 			close(pipe1[0]);
 			close(pipe1[1]);
 			close(pipe2[0]);
 			close(pipe2[1]);
-			wait(NULL);
+			waitpid(pid, nullptr, 0);
 
 			if (lRet != DLG_OK) {
 				throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
@@ -619,36 +630,38 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 }
 
 DLGS_EXPORT void eIDMW::DlgClosePinpadInfo(unsigned long ulHandle) {
-	// check if we have this handle
-	std::map<unsigned long, DlgRunningProc *>::iterator pIt = dlgPinPadInfoCollector.find(ulHandle);
+	pid_t dlgPid;
+	{
+		std::lock_guard<std::mutex> lock(dlgPinPadInfoCollectorMutex);
 
-	if (pIt != dlgPinPadInfoCollector.end()) {
+		// check if we have this handle
+		std::map<unsigned long, DlgRunningProc *>::iterator pIt = dlgPinPadInfoCollector.find(ulHandle);
+		if (pIt == dlgPinPadInfoCollector.end())
+			return;
+
+		dlgPid = pIt->second->tRunningProcess;
 
 		// check if the process is still running
-		// and send SIGTERM if so
-		if (!kill(pIt->second->tRunningProcess, 0)) {
-
-			MWLOG(LEV_DEBUG, MOD_DLG, "  eIDMW::DlgClosePinpadInfo :  sending kill signal to process %d",
-				  pIt->second->tRunningProcess);
-
-			if (kill(pIt->second->tRunningProcess, SIGINT)) {
-
-				MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgClosePinpadInfo sent signal SIGINT to proc %d Error: %s ",
-					  pIt->second->tRunningProcess, strerror(errno));
-
-				throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
-			}
-			else {
-				write(pIt->second->pipe2[1], "1", 1);
-				waitpid(pIt->second->tRunningProcess, nullptr, 0);
-			}
-
-		} else {
-			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgClosePinpadInfo sent signal 0 to proc %d : Error %s ",
-				  pIt->second->tRunningProcess, strerror(errno));
+		// and send SIGINT if so
+		if (kill(dlgPid, 0)) {
+			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgClosePinpadInfo sent signal 0 to proc %d : Error %s ", dlgPid,
+				  strerror(errno));
 			throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
 		}
+
+		MWLOG(LEV_DEBUG, MOD_DLG, "  eIDMW::DlgClosePinpadInfo :  sending kill signal to process %d", dlgPid);
+
+		if (kill(dlgPid, SIGINT)) {
+			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgClosePinpadInfo sent signal SIGINT to proc %d Error: %s ", dlgPid,
+				  strerror(errno));
+			throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
+		}
+
+		// Wake up the DlgDisplayPinpadInfo() thread blocked reading the dialog result
+		write(pIt->second->pipe2[1], "1", 1);
 	}
+
+	waitpid(dlgPid, nullptr, 0);
 }
 
 DLGS_EXPORT DlgRet eIDMW::DlgAskInputCMD(DlgCmdOperation operation, bool isValidateOtp, wchar_t *csOutCode,
