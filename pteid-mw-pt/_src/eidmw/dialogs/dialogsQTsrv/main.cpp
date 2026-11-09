@@ -62,11 +62,10 @@ std::string readableFilePath = "/usr/local/etc/pteidgui.conf";
 DlgDisplayPinpadInfoArguments oInfoData;
 DlgCMDMessageArguments oCmdMsgData;
 dlgWndPinpadInfo *dlgInfo = NULL;
-QDialog *dlg = NULL;
-
-pid_t getPidFromParentid(pid_t parentid, const char *CommandLineToFind);
+QDialog *g_dlg = NULL;
 
 static std::atomic<bool> g_sigintReceived{false};
+static std::atomic<bool> g_parentTerminated{false};
 
 using namespace eIDMW;
 
@@ -82,7 +81,7 @@ void timerToDialog(QDialog *dlg) {
 	QTimer *timer = new QTimer(dlg);
 
 	QObject::connect(timer, &QTimer::timeout, dlg, [dlg]() {
-		if (g_sigintReceived.load()) {
+		if (g_sigintReceived.load() || g_parentTerminated.load()) {
 			dlg->done(0);
 		}
 	});
@@ -98,30 +97,14 @@ bool DlgGetKeyPad() {
 	return g_UseKeyPad;
 }
 
-void *parentWatchDog(void* arg) {
-	pid_t parentPid = (pid_t)(intptr_t)arg;
-	while (1) {
-		if (getppid() != parentPid) {
-			MWLOG(LEV_WARN, MOD_DLG, "Watchdog thread didn't detect client process: %d current parent: %d", parentPid, getppid());
-			if (dlgInfo)
-				delete dlgInfo;
-			dlgInfo = NULL;
-
-			if (dlg) {
-				dlgWndCmdMsg *ptr = dynamic_cast<dlgWndCmdMsg *>(dlg);
-				if (ptr) {
-					// dlgWndCmdMsg
-					ptr->close();
-				} else {
-					// pinpad
-					delete dlg;
-				}
-			}
-			QCoreApplication::quit();
-			dlg = NULL;
-		}
+void *parentWatchDog(void *arg) {
+	const pid_t parentPid = (pid_t)(intptr_t)arg;
+	while (getppid() == parentPid) {
 		usleep(100000); // 100 ms
 	}
+	MWLOG(LEV_WARN, MOD_DLG, "Watchdog thread didn't detect client process: %d current parent: %d", parentPid, getppid());
+	g_parentTerminated.store(true);
+	return NULL;
 }
 
 /*
@@ -188,8 +171,19 @@ int main(int argc, char *argv[]) {
 	int firstPipe = 0;
 	int secondPipe = 0;
 
+	// If the client terminates, writing the result to its pipe must fail with EPIPE instead of killing the dialog.
+	signal(SIGPIPE, SIG_IGN);
+
+	const pid_t parentPid = getppid();
+#ifdef __APPLE__
+	if (parentPid == 1) {
+		MWLOG(LEV_WARN, MOD_DLG, "Client process terminated before the dialog started");
+		exit(DLG_CANCEL);
+	}
+#endif
+
 	pthread_t watchdog;
-	pthread_create(&watchdog, NULL, parentWatchDog, (void*)(intptr_t)getppid());
+	pthread_create(&watchdog, NULL, parentWatchDog, (void*)(intptr_t)parentPid);
 	pthread_detach(watchdog);
 
 	Type_WndGeometry parentWndGeometry;
@@ -495,29 +489,29 @@ int main(int argc, char *argv[]) {
 
 			MWLOG(LEV_DEBUG, MOD_DLG, L"  %s child process : qsMessage set", argv[0]);
 
-			dlg = new QDialog();
+			g_dlg = new QDialog();
 			MWLOG(LEV_DEBUG, MOD_DLG, L"  %s child process : QDialog created", argv[0]);
 
 			DlgPinOperation operation = oInfoData.operation;
 			unsigned long infoCollectorIndex = oInfoData.infoCollectorIndex;
 
-			dlgInfo = new dlgWndPinpadInfo(infoCollectorIndex, operation, qsReader, PINName, qsMessage, dlg,
+			dlgInfo = new dlgWndPinpadInfo(infoCollectorIndex, operation, qsReader, PINName, qsMessage, g_dlg,
 										   &parentWndGeometry);
 
 			MWLOG(LEV_DEBUG, MOD_DLG, L"  %s child process : dlgWndPinpadInfo created", argv[0]);
-			timerToDialog(dlg);
-			dlg->show();
-			dlg->raise();
-			dlg->exec();
+			timerToDialog(g_dlg);
+			g_dlg->show();
+			g_dlg->raise();
+			g_dlg->exec();
 
 			if (dlgInfo) {
 				delete dlgInfo;
 				dlgInfo = NULL;
 			}
 
-			if (dlg) {
-				delete dlg;
-				dlg = NULL;
+			if (g_dlg) {
+				delete g_dlg;
+				g_dlg = NULL;
 			}
 
 			oInfoData.returnValue = DLG_OK;
@@ -531,9 +525,9 @@ int main(int argc, char *argv[]) {
 				dlgInfo = NULL;
 			}
 
-			if (dlg) {
-				delete dlg;
-				dlg = NULL;
+			if (g_dlg) {
+				delete g_dlg;
+				g_dlg = NULL;
 			}
 
 			oInfoData.returnValue = DLG_ERR;
@@ -665,15 +659,15 @@ int main(int argc, char *argv[]) {
 				QString message = QString::fromWCharArray(oCmdMsgData.message);
 				DlgCmdMsgType type = oCmdMsgData.type;
 
-				dlg = new dlgWndCmdMsg(oCmdMsgData.operation, type, message, oCmdMsgData.cmdMsgCollectorIndex, NULL,
+				g_dlg = new dlgWndCmdMsg(oCmdMsgData.operation, type, message, oCmdMsgData.cmdMsgCollectorIndex, NULL,
 									   &parentWndGeometry);
-				timerToDialog(dlg);
+				timerToDialog(g_dlg);
 
 				MWLOG(LEV_DEBUG, MOD_DLG, L"  %s child process : dlgWndCmdMsg created", argv[0]);
-				int res = dlg->exec();
-				if (dlg) {
-					delete dlg;
-					dlg = NULL;
+				int res = g_dlg->exec();
+				if (g_dlg) {
+					delete g_dlg;
+					g_dlg = NULL;
 				}
 
 				oCmdMsgData.returnValue = (res == QDialog::Rejected ? DLG_CANCEL : DLG_OK);
@@ -682,9 +676,9 @@ int main(int argc, char *argv[]) {
 
 			} catch (...) {
 				MWLOG(LEV_ERROR, MOD_DLG, L"  %s child process failed", argv[0]);
-				if (dlg) {
-					delete dlg;
-					dlg = NULL;
+				if (g_dlg) {
+					delete g_dlg;
+					g_dlg = NULL;
 				}
 
 				oCmdMsgData.returnValue = DLG_ERR;
@@ -695,39 +689,4 @@ int main(int argc, char *argv[]) {
 	}
 
 	return iRet;
-}
-
-pid_t getPidFromParentid(pid_t parentid, const char *CommandLineToFind) {
-	pid_t pid = 0;
-
-	FILE *pF;
-	pid_t pPid;
-	pid_t pPpid;
-	char pCommand[8192];
-
-	// popen will fork and invoke the ps command and return a stream reference with its result data
-	char buffer[8192];
-#ifdef __APPLE__
-	const char *psCommand = "ps -A -o pid,ppid,command";
-#else
-	const char *psCommand = "ps -A -o pid,ppid,command --sort=-etime";
-#endif
-
-	pF = popen(psCommand, "r");
-
-	if (pF == NULL) {
-		MWLOG(LEV_ERROR, MOD_DLG, L"  getPidFromParentid : popen %s failed", psCommand);
-		return 0;
-	}
-	while (fgets(buffer, sizeof(buffer), pF) != NULL) {
-		sscanf(buffer, "%d %d %[^\n]\n", &pPid, &pPpid, pCommand);
-		if (0 == strcmp(pCommand, CommandLineToFind)) {
-			pid = pPid;
-			MWLOG(LEV_DEBUG, MOD_DLG, L"  getPidFromParentid :found pid=%ld", pid);
-		}
-	}
-
-	// Close the stream
-	pclose(pF);
-	return pid;
 }
