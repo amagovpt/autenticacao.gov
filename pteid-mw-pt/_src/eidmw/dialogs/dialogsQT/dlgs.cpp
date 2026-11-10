@@ -27,6 +27,9 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <signal.h>
+#include <fcntl.h>
+#include <pthread.h>
+#include <time.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -63,6 +66,40 @@ std::string csServerName = "pteiddialogsQTsrv";
 bool bRandInitialized = false;
 
 static bool g_bSystemCallsFail = false;
+
+static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
+#ifdef __APPLE__
+	if (fcntl(fd, F_SETNOSIGPIPE, 1) == -1) {
+		MWLOG(LEV_WARN, MOD_DLG, "  eIDMW::writeDialogArguments Failed to set F_SETNOSIGPIPE on fd %d: %s", fd,
+			  strerror(errno));
+	}
+	writeFunc(fd, args);
+#else
+	sigset_t sigpipeMask, oldMask, pending;
+	sigemptyset(&sigpipeMask);
+	sigaddset(&sigpipeMask, SIGPIPE);
+
+	sigemptyset(&pending);
+	sigpending(&pending);
+	const bool sigpipeWasPending = sigismember(&pending, SIGPIPE) == 1;
+
+	pthread_sigmask(SIG_BLOCK, &sigpipeMask, &oldMask);
+	writeFunc(fd, args);
+
+	if (!sigpipeWasPending) {
+		sigemptyset(&pending);
+		sigpending(&pending);
+		if (sigismember(&pending, SIGPIPE) == 1) {
+			MWLOG(LEV_ERROR, MOD_DLG,
+				  "  eIDMW::writeDialogArguments Dialog process closed the pipe before receiving its arguments (EPIPE)");
+			const struct timespec noWait = {0, 0};
+			while (sigtimedwait(&sigpipeMask, NULL, &noWait) == -1 && errno == EINTR) {
+			}
+		}
+	}
+	pthread_sigmask(SIG_SETMASK, &oldMask, NULL);
+#endif
+}
 
 /************************
  *       DIALOGS
@@ -577,7 +614,7 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 		}
 		else {
 			oData.tRunningProcess = pid;
-			writeDisplayPinpadInfoArguments(pipe1[1], (void*)&oData);
+			writeDialogArguments(writeDisplayPinpadInfoArguments, pipe1[1], (void*)&oData);
 			DlgRunningProc *ptRunningProc = new DlgRunningProc();
 
 			ptRunningProc->tRunningProcess = oData.tRunningProcess;
@@ -806,7 +843,7 @@ DLGS_EXPORT DlgRet eIDMW::DlgCMDMessage(DlgCmdOperation operation, DlgCmdMsgType
 		}
 		else {
 			oCmdMessageData.tRunningProcess = pid;
-			writeCMDMessageArguments(pipe1[1], (void*)&oCmdMessageData);
+			writeDialogArguments(writeCMDMessageArguments, pipe1[1], (void*)&oCmdMessageData);
 
 
 			DlgRunningProc *ptRunningProc = new DlgRunningProc();
@@ -956,7 +993,7 @@ void eIDMW::CallQTServerPipe(const DlgFunctionIndex index, readArgument readFunc
 		close(pipe2[1]);
 	} else {
 		current_dlg_pid = pid;
-		writeFunc(pipe1[1], args);
+		writeDialogArguments(writeFunc, pipe1[1], args);
 		readFunc(pipe2[0], args);
 		close(pipe1[0]);
 		close(pipe1[1]);
