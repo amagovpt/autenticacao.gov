@@ -73,7 +73,7 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
 		MWLOG(LEV_WARN, MOD_DLG, "  eIDMW::writeDialogArguments Failed to set F_SETNOSIGPIPE on fd %d: %s", fd,
 			  strerror(errno));
 	}
-	writeFunc(fd, args);
+	ssize_t written = writeFunc(fd, args);
 #else
 	sigset_t sigpipeMask, oldMask, pending;
 	sigemptyset(&sigpipeMask);
@@ -84,14 +84,12 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
 	const bool sigpipeWasPending = sigismember(&pending, SIGPIPE) == 1;
 
 	pthread_sigmask(SIG_BLOCK, &sigpipeMask, &oldMask);
-	writeFunc(fd, args);
+	ssize_t written = writeFunc(fd, args);
 
 	if (!sigpipeWasPending) {
 		sigemptyset(&pending);
 		sigpending(&pending);
 		if (sigismember(&pending, SIGPIPE) == 1) {
-			MWLOG(LEV_ERROR, MOD_DLG,
-				  "  eIDMW::writeDialogArguments Dialog process closed the pipe before receiving its arguments (EPIPE)");
 			const struct timespec noWait = {0, 0};
 			while (sigtimedwait(&sigpipeMask, NULL, &noWait) == -1 && errno == EINTR) {
 			}
@@ -99,6 +97,31 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
 	}
 	pthread_sigmask(SIG_SETMASK, &oldMask, NULL);
 #endif
+
+	if (written < 0) {
+		const int writeErrno = (int)-written;
+		const char *reason;
+		switch (writeErrno) {
+		case EPIPE:
+			reason = "dialog process closed the pipe before receiving its arguments";
+			break;
+		case EINTR:
+			reason = "write interrupted by a signal before any data was written";
+			break;
+		case EBADF:
+			reason = "invalid or already closed file descriptor";
+			break;
+		case EAGAIN:
+			reason = "pipe is full and the file descriptor is non-blocking";
+			break;
+		default:
+			reason = "unexpected error";
+			break;
+		}
+		MWLOG(LEV_ERROR, MOD_DLG,
+			  "  eIDMW::writeDialogArguments Failed to write dialog arguments on fd %d: %s - %s (errno %d)", fd,
+			  reason, strerror(writeErrno), writeErrno);
+	}
 }
 
 /************************
@@ -106,7 +129,7 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
  ************************/
 
 // TODO: Add Keypad possibility in DlgAskPin(s)
-void eIDMW::writeAskPinArguments(int fd, void *arg) {
+ssize_t eIDMW::writeAskPinArguments(int fd, void *arg) {
 	char *buffer;
 	char *initBuffer;
 	DlgAskPINArguments *pinArg = (DlgAskPINArguments *)(arg);
@@ -125,8 +148,11 @@ void eIDMW::writeAskPinArguments(int fd, void *arg) {
 	memcpy(buffer, &pinArg->pin, sizeof(pinArg->pin));
 	buffer += sizeof(pinArg->pin);
 	memcpy(buffer, &pinArg->returnValue, sizeof(pinArg->returnValue));
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
 void eIDMW::readAskPinArguments(int fd, void *arg) {
@@ -152,7 +178,7 @@ void eIDMW::readAskPinArguments(int fd, void *arg) {
 	free(initBuffer);
 }
 
-void eIDMW::writeAskPinsArguments(int fd, void *arg)
+ssize_t eIDMW::writeAskPinsArguments(int fd, void *arg)
 {
 	char *buffer;
 	char *initBuffer;
@@ -176,8 +202,11 @@ void eIDMW::writeAskPinsArguments(int fd, void *arg)
 	buffer += sizeof(pinArg->pin2);
 	memcpy(buffer, &pinArg->returnValue, sizeof(pinArg->returnValue));
 
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
 void eIDMW::readAskPinsArguments(int fd, void *arg) {
@@ -229,7 +258,7 @@ void eIDMW::readBadPinArguments(int fd, void *arg)
 
 	free(initBuffer);
 }
-void eIDMW::writeBadPinArguments(int fd, void *arg)
+ssize_t eIDMW::writeBadPinArguments(int fd, void *arg)
 {
 	char *buffer;
 	char *initBuffer;
@@ -247,11 +276,14 @@ void eIDMW::writeBadPinArguments(int fd, void *arg)
 	buffer += sizeof(pinArg->ulRemainingTries);
 	memcpy(buffer, &pinArg->returnValue, sizeof(pinArg->returnValue));
 
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
-void eIDMW::writeDisplayPinpadInfoArguments(int fd, void *arg)
+ssize_t eIDMW::writeDisplayPinpadInfoArguments(int fd, void *arg)
 {
 	char *buffer;
 	char *initBuffer;
@@ -275,8 +307,11 @@ void eIDMW::writeDisplayPinpadInfoArguments(int fd, void *arg)
 	buffer += sizeof(pinPadInfo->tRunningProcess);
 	memcpy(buffer, &pinPadInfo->returnValue, sizeof(pinPadInfo->returnValue));
 
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
 void eIDMW::readDisplayPinpadInfoArguments(int fd, void *arg)
@@ -319,7 +354,7 @@ void eIDMW::readDisplayPinpadInfoArguments(int fd, void *arg)
 	free(initBuffer);
 }
 
-void eIDMW::writeAskInputCMDArguments(int fd, void *arg) {
+ssize_t eIDMW::writeAskInputCMDArguments(int fd, void *arg) {
 	char *buffer;
 	char *initBuffer;
 	DlgAskInputCMDArguments *cmdArg = (DlgAskInputCMDArguments *)(arg);
@@ -345,8 +380,11 @@ void eIDMW::writeAskInputCMDArguments(int fd, void *arg) {
 
 	memcpy(buffer, &cmdArg->returnValue, sizeof(cmdArg->returnValue));
 
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
 void eIDMW::readAskInputCMDArguments(int fd, void *arg) {
@@ -380,7 +418,7 @@ void eIDMW::readAskInputCMDArguments(int fd, void *arg) {
 	free(initBuffer);
 }
 
-void eIDMW::writeCMDMessageArguments(int fd, void *arg) {
+ssize_t eIDMW::writeCMDMessageArguments(int fd, void *arg) {
 	char *buffer;
 	char *initBuffer;
 	DlgCMDMessageArguments *cmdArg = (DlgCMDMessageArguments *)(arg);
@@ -399,11 +437,14 @@ void eIDMW::writeCMDMessageArguments(int fd, void *arg) {
 	buffer += sizeof(cmdArg->cmdMsgCollectorIndex);
 	memcpy(buffer, &cmdArg->tRunningProcess, sizeof(cmdArg->tRunningProcess));
 
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
-void eIDMW::writeDlgPickDeviceArguments(int fd, void *arg)
+ssize_t eIDMW::writeDlgPickDeviceArguments(int fd, void *arg)
 {
 	char *buffer;
 	char *initBuffer;
@@ -414,8 +455,11 @@ void eIDMW::writeDlgPickDeviceArguments(int fd, void *arg)
 	memcpy(buffer, &dlgArg->outDevice, sizeof(dlgArg->outDevice));
 	buffer += sizeof(dlgArg->outDevice);
 	memcpy(buffer, &dlgArg->returnValue, sizeof(dlgArg->returnValue));
-	write(fd, initBuffer, len);
+	ssize_t written = write(fd, initBuffer, len);
+	if (written == -1)
+		written = -errno;
 	free(initBuffer);
+	return written;
 }
 
 void eIDMW::readDlgPickDeviceArguments(int fd, void *arg)

@@ -44,6 +44,7 @@
 #include <windows.h>
 #else
 #define DLGS_EXPORT
+#include <sys/types.h>
 #endif
 
 namespace eIDMW {
@@ -318,7 +319,7 @@ struct DlgAskPINArguments {
 	DlgRet returnValue;
 };
 
-void writeAskPinArguments(int fd, void *arg);
+ssize_t writeAskPinArguments(int fd, void *arg);
 void readAskPinArguments(int fd, void *arg);
 
 struct DlgAskPINsArguments {
@@ -332,7 +333,7 @@ struct DlgAskPINsArguments {
 	DlgRet returnValue;
 };
 
-void writeAskPinsArguments(int fd, void *arg);
+ssize_t writeAskPinsArguments(int fd, void *arg);
 void readAskPinsArguments(int fd, void *arg);
 
 struct DlgBadPinArguments {
@@ -342,7 +343,7 @@ struct DlgBadPinArguments {
 	DlgRet returnValue;
 };
 
-void writeBadPinArguments(int fd, void *arg);
+ssize_t writeBadPinArguments(int fd, void *arg);
 void readBadPinArguments(int fd, void *arg);
 
 struct DlgDisplayPinpadInfoArguments {
@@ -356,10 +357,10 @@ struct DlgDisplayPinpadInfoArguments {
 	DlgRet returnValue;
 };
 
-void writeDisplayPinpadInfoArguments(int fd, void *arg);
+ssize_t writeDisplayPinpadInfoArguments(int fd, void *arg);
 void readDisplayPinpadInfoArguments(int fd, void *arg);
 
-void writeAskInputCMDArguments(int fd, void *arg);
+ssize_t writeAskInputCMDArguments(int fd, void *arg);
 void readAskInputCMDArguments(int fd, void *arg);
 
 struct DlgAskInputCMDArguments {
@@ -372,7 +373,7 @@ struct DlgAskInputCMDArguments {
 	DlgRet returnValue;
 };
 
-void writeDlgPickDeviceArguments(int fd, void *arg);
+ssize_t writeDlgPickDeviceArguments(int fd, void *arg);
 void readDlgPickDeviceArguments(int fd, void *arg);
 
 struct DlgPickDeviceArguments {
@@ -380,7 +381,7 @@ struct DlgPickDeviceArguments {
 	DlgRet returnValue;
 };
 
-void writeCMDMessageArguments(int fd, void *arg);
+ssize_t writeCMDMessageArguments(int fd, void *arg);
 void readCMDMessageArguments(int fd, void *arg);
 
 struct DlgCMDMessageArguments {
@@ -405,7 +406,8 @@ struct WndGeometry {
 };
 typedef struct WndGeometry Type_WndGeometry;
 typedef void (*readArgument)(int, void *);
-typedef void (*writeArgument)(int, void *);
+// Returns the number of bytes written, or -errno if the write failed
+typedef ssize_t (*writeArgument)(int, void *);
 
 void CallQTServer(const DlgFunctionIndex index, const char *csFilename, void *wndGeometry = 0);
 void CallQTServerPipe(const DlgFunctionIndex index, readArgument readFunc, writeArgument writeFunc, void *args,
