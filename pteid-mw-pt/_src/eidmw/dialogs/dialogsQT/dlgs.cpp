@@ -614,6 +614,19 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 		}
 		oData.infoCollectorIndex = ulCollectorIndex;
 
+		std::string csServerPath = STRINGIFY(EIDMW_PREFIX) "/bin/";
+#ifdef __APPLE__
+		csServerPath += "pteiddialogsQTsrv.app/Contents/MacOS/pteiddialogsQTsrv";
+#else
+		csServerPath += csServerName;
+#endif
+
+		if (access(csServerPath.c_str(), X_OK) != 0) {
+			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgDisplayPinpadInfo Dialog executable not found at %s error: %s",
+				  csServerPath.c_str(), strerror(errno));
+			return DLG_ERR;
+		}
+
 		int firstPipeResult = pipe(pipe1);
 		if (firstPipeResult == -1) {
 			MWLOG(LEV_ERROR, MOD_DLG, "  eIDMW::DlgDisplayPinpadInfo Failed to open the first pipe error: %s",
@@ -631,12 +644,6 @@ DLGS_EXPORT DlgRet eIDMW::DlgDisplayPinpadInfo(DlgPinOperation operation, const 
 			char indexBuff[2];
 			char pipe1Buff[10];
 			char pipe2Buff[10];
-			std::string csServerPath = STRINGIFY(EIDMW_PREFIX) "/bin/";
-#ifdef __APPLE__
-			csServerPath += "pteiddialogsQTsrv.app/Contents/MacOS/pteiddialogsQTsrv";
-#else
-			csServerPath += csServerName;
-#endif
 			snprintf(indexBuff, sizeof(indexBuff), "%d", DLG_DISPLAY_PINPAD_INFO);
 
 			snprintf(pipe1Buff, sizeof(pipe1Buff), "%d", pipe1[0]);
