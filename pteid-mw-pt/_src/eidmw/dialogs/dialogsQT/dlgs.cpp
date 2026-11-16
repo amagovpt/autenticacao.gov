@@ -87,12 +87,8 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
 	ssize_t written = writeFunc(fd, args);
 
 	if (!sigpipeWasPending) {
-		sigemptyset(&pending);
-		sigpending(&pending);
-		if (sigismember(&pending, SIGPIPE) == 1) {
-			const struct timespec noWait = {0, 0};
-			while (sigtimedwait(&sigpipeMask, NULL, &noWait) == -1 && errno == EINTR) {
-			}
+		const struct timespec noWait = {0, 0};
+		while (sigtimedwait(&sigpipeMask, NULL, &noWait) == -1 && errno == EINTR) {
 		}
 	}
 	pthread_sigmask(SIG_SETMASK, &oldMask, NULL);
@@ -121,6 +117,7 @@ static void writeDialogArguments(writeArgument writeFunc, int fd, void *args) {
 		MWLOG(LEV_ERROR, MOD_DLG,
 			  "  eIDMW::writeDialogArguments Failed to write dialog arguments on fd %d: %s - %s (errno %d)", fd,
 			  reason, strerror(writeErrno), writeErrno);
+		throw CMWEXCEPTION(EIDMW_ERR_UNKNOWN);
 	}
 }
 
