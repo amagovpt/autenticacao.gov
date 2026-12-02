@@ -24,6 +24,7 @@
 #include "Cache.h"
 #include "Context.h"
 #include "PCSC.h"
+#include "Log.h"
 
 #include <memory>
 
