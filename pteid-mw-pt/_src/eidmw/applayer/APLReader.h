@@ -342,6 +342,13 @@ public:
 	EIDMW_MULTIPASS_API APL_Card *getCard();
 
 	/**
+	  * Like getCard(), but if a card object already exists it is returned
+	  * without re-checking that the card is still present (saves one status
+	  * round-trip). If there is no card object yet, behaves like getCard().
+	  */
+	EIDMW_MULTIPASS_API APL_Card *getCardNoRecheck();
+
+	/**
       * Get the card in the reader whatever is type
       * If there is no card in the reader NULL is return
       */

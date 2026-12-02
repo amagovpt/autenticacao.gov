@@ -603,9 +603,12 @@ PTEID_ByteArray PTEID_ReaderContext::getMultiPassToken() {
 	CByteArray token;
 
 	APL_ReaderContext *pimpl = static_cast<APL_ReaderContext *>(m_impl);
-	auto card = pimpl->getCard();
-	if (pimpl->getCardType() == APL_CARDTYPE_PTEID_IAS5) {
-		token = reinterpret_cast<APL_EIDCard *>(pimpl->getCard())->readTokenData();
+	auto card = pimpl->getCardNoRecheck();
+	if (!card)
+		throw CMWEXCEPTION(EIDMW_ERR_NO_CARD);
+
+	if (card->getType() == APL_CARDTYPE_PTEID_IAS5) {
+		token = reinterpret_cast<APL_EIDCard *>(card)->readTokenData();
 	} else {
 		throw CMWEXCEPTION(EIDMW_ERR_NOT_SUPPORTED);
 	}

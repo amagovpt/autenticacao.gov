@@ -240,6 +240,18 @@ APL_Card *APL_ReaderContext::getCard() {
 	return m_card;
 }
 
+APL_Card *APL_ReaderContext::getCardNoRecheck() {
+	{
+		CAutoMutex autoMutex(&m_newcardmutex);
+		if (m_card)
+			return m_card;
+	}
+
+	connectCard();
+
+	return m_card;
+}
+
 bool APL_ReaderContext::isCardContactless() const { return m_card->getCalReader()->isCardContactless(); }
 
 APL_ICAO *APL_ReaderContext::getICAOCard() {
