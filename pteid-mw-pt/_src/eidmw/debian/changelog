@@ -1,3 +1,11 @@
+pteid-mw (3.16.1) UNRELEASED; urgency=medium
+
+  * Update Debian packaging for Debian 13 and Ubuntu 26.04 (debhelper 13)
+  * Build with OpenJDK 21; the Java SDK still targets Java 8
+  * Improvements in Chave Movel Digital signature
+
+ -- José Miguel Gonçalves <jose.goncalves@inov.pt>  Sun, 20 Dec 2026 12:50:33 +0000
+
 pteid-mw (3.8.0+git20220601) UNRELEASED; urgency=medium
 
   * Chave Movel Digital signature support in the pteidlib SDK

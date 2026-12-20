@@ -1,24 +1,7 @@
 #!/bin/sh
-if [ "$1" = "remove" ]; then
-	rm -rf /usr/local/lib/libpteidcommon.so
-	rm -rf /usr/local/lib/libpteidcommon.so.2
-	rm -rf /usr/local/lib/libpteidcommon.so.2.0
-	rm -rf /usr/local/lib/libpteiddialogsQT.so              
-	rm -rf /usr/local/lib/libpteiddialogsQT.so.2
-	rm -rf /usr/local/lib/libpteiddialogsQT.so.2.0
-	rm -rf /usr/local/lib/libpteidcardlayer.so
-	rm -rf /usr/local/lib/libpteidcardlayer.so.2
-	rm -rf /usr/local/lib/libpteidcardlayer.so.2.0
-	rm -rf /usr/local/lib/libpteidpkcs11.so
-	rm -rf /usr/local/lib/libpteidpkcs11.so.2
-	rm -rf /usr/local/lib/libpteidpkcs11.so.2.0
-	rm -rf /usr/local/lib/libpteidapplayer.so
-	rm -rf /usr/local/lib/libpteidapplayer.so.2
-	rm -rf /usr/local/lib/libpteidapplayer.so.2.0
-	rm -rf /usr/local/lib/libpteidlib.so
-	rm -rf /usr/local/lib/libpteidlib.so.2
-	rm -rf /usr/local/lib/libpteidlib.so.2.0
+set -e
 
+if [ "$1" = "remove" ]; then
     # Delete all .pteid-ng folder and its contents from all users
     users=$(getent passwd | awk -F: '$3 >= 1000 && $3 <= 6000' | cut -d: -f6);
     for d in $users; do

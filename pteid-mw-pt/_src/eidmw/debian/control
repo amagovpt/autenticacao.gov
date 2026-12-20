@@ -1,34 +1,35 @@
 Source: pteid-mw
 Section: utils
-Priority: extra
-Maintainer: Agência para a Modernização Administrativa, IP <ama@ama.pt>
-Build-Depends: debhelper (>= 7.0.50~),
+Priority: optional
+Maintainer: "Agência para a Modernização Administrativa, IP" <ama@ama.pt>
+Build-Depends: debhelper-compat (= 13),
                pkg-config, 
                libpcsclite-dev,
                libpoppler-qt5-dev,
                libzip-dev,
                libopenjp2-7-dev,
                libpng-dev,
-               openjdk-11-jdk,
+               openjdk-21-jdk-headless,
                qtbase5-dev,
                qt5-qmake,
                qtbase5-private-dev,
                qtdeclarative5-dev,
                qtquickcontrols2-5-dev,
-               qml-module-qtquick-controls2,	
+               qml-module-qtquick-controls2,
                libssl-dev,
                libxerces-c-dev,
                libxml-security-c-dev,
                swig,
-               libcurl4-openssl-dev
-Standards-Version: 3.9.1
+               libcurl4-openssl-dev,
+               libcjson-dev,
+               libeac-dev
+Standards-Version: 4.7.0
+Rules-Requires-Root: no
 Homepage: https://www.autenticacao.gov.pt/cc-software
 
 Package: pteid-mw
 Conflicts: cartaodecidadao
 Architecture: any
-#TODO: dependency missing for pkexec command: policykit-1 on Ubuntu 20 which is replaced by pkexec on Ubuntu 22
-#On most desktops it is included with the DE but we should add it anyway
 Depends: pcscd,
 	qml-module-qt-labs-folderlistmodel,
 	qml-module-qt-labs-settings,
@@ -43,8 +44,9 @@ Depends: pcscd,
 	qml-module-qtquick2,
 	qt5-gtk-platformtheme,
 	fonts-lato,
-        ${misc:Depends},
-        ${shlibs:Depends}
+	pkexec | policykit-1,
+	${misc:Depends},
+	${shlibs:Depends}
 Description: Autenticação.Gov
  The Autenticação.Gov package provides a utility application (eidguiV2), a set of
  libraries and a PKCS#11 module to use the Portuguese Identity Card

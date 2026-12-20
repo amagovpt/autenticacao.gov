@@ -1,32 +1,46 @@
 #!/usr/bin/make -f
 #export DH_VERBOSE=1
 
-CFLAGS= -fPIC
-CXXFLAGS=$(CFLAGS)
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+export DEB_CFLAGS_MAINT_APPEND = -fPIC
+export DEB_CXXFLAGS_MAINT_APPEND = -fPIC
 
-export JAVA_HOME=/usr/lib/jvm/default-java
-export CFLAGS
-export CXXFLAGS
+include /usr/share/dpkg/architecture.mk
+
+# OpenJDK 21 is the newest JDK in both Debian 13 and Ubuntu 26.04;
+# eidlibJava_Wrapper.pro takes the JNI headers from JAVA_HOME
+export JAVA_HOME = /usr/lib/jvm/java-21-openjdk-$(DEB_HOST_ARCH)
+export PATH := $(JAVA_HOME)/bin:$(PATH)
+
+PKGDIR = $(CURDIR)/debian/pteid-mw
 
 %:
-	dh $@ --parallel
+	dh $@ --buildsystem=qmake
 
+override_dh_auto_configure:
+	dh_auto_configure -- PREFIX_DIR=/usr/local
+
+# Upstream installs into /usr/local by design
 override_dh_usrlocal:
-override_dh_makeshlibs:
-#override_dh_shlibdeps:
-        
-clean:
-	rm -f build
-	find eidlibJava/ -name '*.class' -exec rm -f {} \; 
-	rm -rf bin/*.qm
-	rm -rf config.status
-	dh_auto_clean
-	dh_clean
 
- 
+# Private libraries, no shlibs/symbols files
+override_dh_makeshlibs:
+
+override_dh_shlibdeps:
+	dh_shlibdeps -l$(PKGDIR)/usr/local/lib
+
+override_dh_dwz:
+
+override_dh_auto_clean:
+	-dh_auto_clean
+	find eidlibJava/ -name '*.class' -delete
+	rm -f jar/pteidlibj.jar
+	rm -f eidguiV2/eidguiV2Credentials.h
+
 override_dh_install:
 	dh_install
-	dh_install debian/pteid-mw-gui.desktop /usr/share/applications/
-	dh_install debian/pteid-scalable.svg /usr/share/icons/hicolor/scalable/apps/
-	dh_install debian/pteid-signature.png /usr/share/pixmaps
-	dh_install jar/pteidlibj.jar /usr/local/lib/pteid_jni/
+	install -Dm644 debian/pteid-mw-gui.desktop $(PKGDIR)/usr/share/applications/pteid-mw-gui.desktop
+	install -Dm644 debian/pteid-scalable.svg $(PKGDIR)/usr/share/icons/hicolor/scalable/apps/pteid-scalable.svg
+	install -Dm644 debian/pteid-signature.png $(PKGDIR)/usr/share/pixmaps/pteid-signature.png
+	# qmake skips the jar in "make install" since it doesn't exist at configure time
+	install -Dm644 jar/pteidlibj.jar $(PKGDIR)/usr/local/lib/pteid_jni/pteidlibj.jar

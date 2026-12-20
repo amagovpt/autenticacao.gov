@@ -1,0 +1,2 @@
+# The private libraries are in /usr/local/lib, so refresh the linker cache
+activate-noawait ldconfig
