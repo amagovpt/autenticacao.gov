@@ -47,7 +47,7 @@ preprocess.variable_out+=SOURCES
 ###
 ### As a postbuild step, compile the generated .java files and jar them to a jar file
 ###
-unix:QMAKE_POST_LINK =	javac --release 8 -encoding utf8 -d ../eidlibJava/class ./GeneratedFiles/*.java && \
+unix:QMAKE_POST_LINK =	javac --release 8 -Xlint:-options -encoding utf8 -d ../eidlibJava/class ./GeneratedFiles/*.java && \
 			jar cf ../jar/$${EIDLIBJAR} -C ../eidlibJava/class . && mkdir -p javadocs/
 
 ## destination directory
@@ -73,8 +73,11 @@ INCLUDEPATH += ../common
 INCLUDEPATH += ../cardlayer
 INCLUDEPATH += ../eidlib
 INCLUDEPATH += ../CMD/services
-INCLUDEPATH += /usr/lib/jvm/java-11-openjdk-amd64/include
-INCLUDEPATH += /usr/lib/jvm/java-11-openjdk-amd64/include/linux
+# JNI headers: taken from JAVA_HOME, defaulting to Debian/Ubuntu's OpenJDK 21
+JDK_HOME = $$(JAVA_HOME)
+isEmpty(JDK_HOME): JDK_HOME = /usr/lib/jvm/java-21-openjdk-amd64
+INCLUDEPATH += $${JDK_HOME}/include
+INCLUDEPATH += $${JDK_HOME}/include/linux
 
 INCLUDEPATH += $${PCSC_INCLUDE_DIR}
 
